@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: vet
+        run: |
+          go vet ./...
+          GOOS=js GOARCH=wasm go vet ./cmd/wasm
+      - name: test
+        run: go test -timeout 20m ./...
+      - name: race
+        run: go test -race -short -timeout 20m ./...
+
+  fuzz-and-mutants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - name: fuzz every target for 15 seconds
+        run: ./scripts/fuzz.sh 15s
+      - name: planted bugs must be caught
+        run: ./scripts/mutants.sh
+      - name: interop with curl's own SigV4 signer
+        run: ./scripts/interop.sh
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: ./scripts/build-web.sh
+      - run: npm install --no-audit --no-fund
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: npx playwright test
+        working-directory: e2e

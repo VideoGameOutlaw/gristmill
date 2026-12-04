@@ -1,0 +1,6 @@
+{
+  "name": "gristmill-e2e",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "@playwright/test": "1.65.0" }
+}

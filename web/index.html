@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gristmill: erasure coding at the mill</title>
+<meta name="description" content="An S3-compatible object store with Reed-Solomon erasure coding, running in your browser on in-memory drives.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <canvas id="wheel" width="160" height="160" aria-hidden="true"></canvas>
+  <div>
+    <h1>Gristmill</h1>
+    <p class="lede">Grain goes in, sacks come out. An object is ground into <b>k</b> data sacks and <b>m</b> spare sacks of parity, and any <b>k</b> of them rebuild it. This is the real store, compiled to WebAssembly, running on in-memory drives.</p>
+  </div>
+</header>
+<main>
+  <section aria-labelledby="h-setup" class="panel">
+    <h2 id="h-setup">1. Set the millstones</h2>
+    <div class="row">
+      <label>Data shards (k) <select id="k" aria-label="Data shards k"></select></label>
+      <label>Parity shards (m) <select id="m" aria-label="Parity shards m"></select></label>
+      <label>Drives <select id="n" aria-label="Number of drives"></select></label>
+      <button id="reset" type="button">Rebuild the mill</button>
+    </div>
+    <p class="hint">Changing the shape starts an empty mill.</p>
+  </section>
+
+  <section aria-labelledby="h-grain" class="panel">
+    <h2 id="h-grain">2. Bring grain</h2>
+    <label for="name">Object name</label>
+    <input id="name" type="text" value="notes/harvest.txt" autocomplete="off">
+    <label for="text">Text to store</label>
+    <textarea id="text" rows="4">Wheat from the upper field, threshed on Tuesday. The miller keeps one sack in three as toll, and writes every sack down twice.</textarea>
+    <div class="row">
+      <button id="put" type="button">Grind and store the text</button>
+      <label class="file">Or a small image <input id="file" type="file" accept="image/*" aria-label="Store a small image"></label>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-stone" class="panel">
+    <h2 id="h-stone">3. The millstone: where sacks go</h2>
+    <p class="hint">Each drive owns 64 notches on the stone (a consistent-hash ring). An object's name lands somewhere on the rim; walking clockwise, the first k+m different drives get its shards in order.</p>
+    <canvas id="stone" width="360" height="360" role="img" aria-label="Placement ring"></canvas>
+  </section>
+
+  <section aria-labelledby="h-drives" class="panel wide">
+    <h2 id="h-drives">4. The granary: drives and sacks</h2>
+    <p class="hint">Gold sacks hold data, brown sacks hold parity. Knock a drive out, replace it with an empty one, or flip one bit in a sack, then read the object back or run the scrubber.</p>
+    <div id="drives"></div>
+    <div class="row">
+      <button id="scrub" type="button">Scrub and heal</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">Loading the mill…</p>
+  </section>
+
+  <section aria-labelledby="h-objects" class="panel wide">
+    <h2 id="h-objects">5. Stripes and shards</h2>
+    <p class="hint">Each object is cut into stripes of 16·k bytes. A cell is one shard of one stripe with its CRC-32C: whole, damaged, or missing.</p>
+    <div id="objects"></div>
+    <div id="readout" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="h-math" class="panel wide">
+    <h2 id="h-math">The parity recipe</h2>
+    <p class="hint">Parity shard i is a sum over GF(2<sup>8</sup>) of each data shard times a Cauchy coefficient 1/(x<sub>i</sub>+y<sub>j</sub>). Any k rows of this matrix stacked on the identity are invertible, which is why any k sacks are enough.</p>
+    <div class="tablewrap"><table id="coeff" aria-label="Parity coefficients"></table></div>
+  </section>
+</main>
+<footer>
+  <p>Gristmill is an experiment and not production storage. <a href="https://github.com/VideoGameOutlaw/gristmill">Source on GitHub</a>.</p>
+</footer>
+<script src="wasm_exec.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

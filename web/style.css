@@ -1,0 +1,68 @@
+:root {
+  --bg: #f3ead8;
+  --paper: #fbf6ea;
+  --ink: #3b2a1a;
+  --muted: #6e5a43;
+  --wood: #7a4f2b;
+  --water: #3f6f8a;
+  --grain: #d7a84a;
+  --bran: #8a5a30;
+  --bad: #b23a2a;
+  --line: #d9c7a3;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; }
+header { display: flex; gap: 16px; align-items: center; padding: 18px 20px 10px; max-width: 1100px; margin: 0 auto; }
+header canvas { width: 96px; height: 96px; flex: none; }
+h1 { margin: 0; font-size: 2.1rem; letter-spacing: 0.02em; }
+h2 { font-size: 1.15rem; margin: 0 0 8px; }
+.lede { margin: 4px 0 0; max-width: 62ch; }
+main { max-width: 1100px; margin: 0 auto; padding: 0 12px 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 8px 0; }
+label { display: block; font-size: 0.92rem; color: var(--muted); }
+.row label { display: flex; flex-direction: column; gap: 2px; }
+select, input[type=text], textarea, button { font: inherit; margin: 0; min-width: 0; max-width: 100%; }
+input[type=text], textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+input[type=file] { max-width: 100%; min-width: 0; font-size: 0.85rem; }
+select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+button { background: var(--wood); color: #fff8ea; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+button:hover, button:focus-visible { background: #5e3b1f; }
+button.small { padding: 4px 8px; font-size: 0.85rem; }
+.hint { color: var(--muted); font-size: 0.9rem; margin: 4px 0 8px; }
+#stone { width: 100%; max-width: 360px; height: auto; display: block; margin: 0 auto; }
+#drives { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.drive { border: 2px solid var(--wood); border-radius: 8px; padding: 8px; background: #efe0bf; min-width: 0; }
+.drive.off { opacity: 0.55; border-style: dashed; background: #ddd5c4; }
+.drive h3 { margin: 0 0 4px; font-size: 0.95rem; display: flex; align-items: center; gap: 6px; }
+.swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; }
+.sacks { display: flex; flex-wrap: wrap; gap: 4px; min-height: 30px; margin: 4px 0; }
+.sack { width: 26px; height: 30px; border-radius: 8px 8px 5px 5px; background: var(--grain); color: var(--ink); font-size: 0.7rem; display: flex; align-items: center; justify-content: center; position: relative; border: 1px solid #a57a2c; }
+.sack.parity { background: var(--bran); color: #fff3df; border-color: #5d3a1c; }
+.sack.rot::after { content: ""; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+.sack.lost { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+.drive .acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.obj { border-top: 1px solid var(--line); padding: 8px 0; }
+.obj h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.grid { display: grid; gap: 2px; margin: 6px 0; overflow-x: auto; }
+.cell { height: 14px; min-width: 10px; border-radius: 2px; background: var(--grain); }
+.cell.p { background: var(--bran); }
+.cell.bad { background: var(--bad); }
+.cell.gone { background: transparent; border: 1px dashed var(--muted); }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 0.85rem; }
+td, th { border: 1px solid var(--line); padding: 3px 6px; text-align: right; }
+#readout pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+#readout img { max-width: 100%; height: auto; }
+#status { font-weight: 600; min-height: 1.4em; }
+.bad-text { color: var(--bad); }
+footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 10px; }
+footer a { color: var(--water); }
+@media (max-width: 720px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  header { padding: 12px; }
+  header canvas { width: 64px; height: 64px; }
+  h1 { font-size: 1.6rem; }
+}
