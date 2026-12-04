@@ -46,9 +46,26 @@ grep -qi '^x-amz-meta-note: two  spaces' "$work/odd.hdr" || fail "metadata not s
 echo "curl --aws-sigv4: bucket, PUT, GET, range GET, list, presigned GET, unsigned refused, encoded key with metadata: ok"
 
 if command -v aws >/dev/null 2>&1; then
-  AWS_ACCESS_KEY_ID=$GRISTMILL_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$GRISTMILL_SECRET_KEY AWS_DEFAULT_REGION=us-east-1 \
-    aws --endpoint-url "$base" s3 cp "$work/in.bin" s3://interop/aws.bin >/dev/null || fail "aws s3 cp"
-  echo "aws CLI: ok"
+  # The aws CLI signs with its own SigV4 code and, depending on version,
+  # sends aws-chunked bodies (signed chunks, or unsigned chunks with a
+  # trailing x-amz-checksum). A file over 8 MiB makes it use multipart.
+  awsc() {
+    AWS_ACCESS_KEY_ID=$GRISTMILL_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$GRISTMILL_SECRET_KEY AWS_DEFAULT_REGION=us-east-1 \
+      AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null aws --endpoint-url "$base" "$@"
+  }
+  head -c 12000000 /dev/urandom > "$work/big.bin"
+  awsc s3 cp "$work/in.bin" s3://interop/aws/small.bin >"$work/aws.log" 2>&1 || { cat "$work/aws.log"; fail "aws s3 cp up (small)"; }
+  awsc s3 cp "$work/big.bin" s3://interop/aws/big.bin >"$work/aws.log" 2>&1 || { cat "$work/aws.log"; fail "aws s3 cp up (multipart)"; }
+  awsc s3 cp s3://interop/aws/big.bin "$work/big.out" >"$work/aws.log" 2>&1 || { cat "$work/aws.log"; fail "aws s3 cp down"; }
+  cmp -s "$work/big.bin" "$work/big.out" || fail "aws s3 cp round trip differs"
+  awsc s3 cp s3://interop/aws/small.bin "$work/small.out" >"$work/aws.log" 2>&1 || { cat "$work/aws.log"; fail "aws s3 cp down (small)"; }
+  cmp -s "$work/in.bin" "$work/small.out" || fail "aws s3 cp small round trip differs"
+  awsc s3 ls s3://interop/aws/ >"$work/ls.txt" 2>&1 || { cat "$work/ls.txt"; fail "aws s3 ls"; }
+  grep -q 'big.bin' "$work/ls.txt" && grep -q 'small.bin' "$work/ls.txt" || { cat "$work/ls.txt"; fail "aws s3 ls misses objects"; }
+  awsc s3api put-object --bucket interop --key aws/crc.bin --body "$work/in.bin" --checksum-algorithm CRC32 >"$work/aws.log" 2>&1 || { cat "$work/aws.log"; fail "aws s3api put-object --checksum-algorithm CRC32"; }
+  curl -sf --aws-sigv4 "$sig" --user "$user" -o "$work/crc.out" "$base/interop/aws/crc.bin" || fail "GET of the CRC32 upload"
+  cmp -s "$work/in.bin" "$work/crc.out" || fail "CRC32 upload differs"
+  echo "aws CLI ($(aws --version 2>&1 | cut -d' ' -f1)): s3 cp up and down (12 MB multipart and 300 KB), s3 ls, s3api put-object --checksum-algorithm CRC32: ok"
 else
   echo "aws CLI not installed: skipped"
 fi

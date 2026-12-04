@@ -88,6 +88,11 @@ func toAPI(err error) *apiError {
 		{errTooLarge, 400, "EntityTooLarge"},
 		{errMalformedXML, 400, "MalformedXML"},
 		{errPayloadMismatch, 400, "XAmzContentSHA256Mismatch"},
+		{errChunkSignature, 403, "SignatureDoesNotMatch"},
+		{errIncompleteBody, 400, "IncompleteBody"},
+		{errChunkFormat, 400, "InvalidRequest"},
+		{errChecksumMismatch, 400, "BadDigest"},
+		{errChecksumAlgo, 400, "InvalidRequest"},
 	}
 	for _, e := range table {
 		if errors.Is(err, e.err) {
@@ -326,21 +331,36 @@ func putOptions(r *http.Request) store.PutOptions {
 	return opt
 }
 
-// bodyChecks limits the body and reads Content-MD5 and the signed payload
-// hash.
-func (s *Server) bodyChecks(w http.ResponseWriter, r *http.Request, auth Auth, opt *store.PutOptions) error {
+// bodyChecks limits the body, decodes an aws-chunked one, and reads
+// Content-MD5, the signed payload hash and any x-amz-checksum. It returns
+// the object bytes to store; every check that needs the whole body makes
+// that reader fail instead of ending.
+func (s *Server) bodyChecks(w http.ResponseWriter, r *http.Request, auth Auth, opt *store.PutOptions) (io.Reader, *checksum, error) {
 	limit := s.MaxBodySize
 	if limit <= 0 {
 		limit = MaxPutSize
 	}
-	if r.ContentLength > limit {
-		return errResp(400, "EntityTooLarge", "the body is larger than the limit; use multipart upload")
+	raw := limit
+	switch r.Header.Get("X-Amz-Content-Sha256") {
+	case streamingSigned, streamingSignedTrailer, streamingUnsignedTrailer:
+		// Framing adds about 1% at most: chunks are at least 8 KiB.
+		raw = limit + limit/32 + 1<<20
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if r.ContentLength > raw {
+		return nil, nil, errResp(400, "EntityTooLarge", "the body is larger than the limit; use multipart upload")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, raw)
+	body, size, sum, err := bodyReader(r, auth)
+	if err != nil {
+		return nil, nil, err
+	}
+	if size > limit {
+		return nil, nil, errResp(400, "EntityTooLarge", "the body is larger than the limit; use multipart upload")
+	}
 	if v := r.Header.Get("Content-MD5"); v != "" {
 		b, err := base64.StdEncoding.DecodeString(v)
 		if err != nil || len(b) != md5.Size {
-			return errResp(400, "InvalidDigest", "Content-MD5 is not a base64 MD5")
+			return nil, nil, errResp(400, "InvalidDigest", "Content-MD5 is not a base64 MD5")
 		}
 		opt.ContentMD5 = b
 	}
@@ -348,12 +368,20 @@ func (s *Server) bodyChecks(w http.ResponseWriter, r *http.Request, auth Auth, o
 		b, _ := hex.DecodeString(auth.PayloadSHA256)
 		opt.ContentSHA256 = b
 	}
-	return nil
+	return body, sum, nil
+}
+
+// echoChecksum returns the verified checksum to the client, as S3 does.
+func echoChecksum(w http.ResponseWriter, sum *checksum) {
+	if sum != nil {
+		w.Header().Set(sum.name, base64.StdEncoding.EncodeToString(sum.h.Sum(nil)))
+	}
 }
 
 func (s *Server) putObject(w http.ResponseWriter, r *http.Request, bucket, key string, auth Auth) error {
 	opt := putOptions(r)
-	if err := s.bodyChecks(w, r, auth, &opt); err != nil {
+	body, sum, err := s.bodyChecks(w, r, auth, &opt)
+	if err != nil {
 		return err
 	}
 	switch v := r.Header.Get("If-None-Match"); v {
@@ -363,7 +391,7 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, bucket, key s
 	default:
 		return errResp(501, "NotImplemented", "If-None-Match on PUT supports only *")
 	}
-	info, err := s.Store.PutObject(bucket, key, r.Body, opt)
+	info, err := s.Store.PutObject(bucket, key, body, opt)
 	if errors.Is(err, store.ErrBadDigest) && opt.ContentSHA256 != nil && opt.ContentMD5 == nil {
 		return errResp(400, "XAmzContentSHA256Mismatch", "the body does not match x-amz-content-sha256")
 	}
@@ -371,6 +399,7 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, bucket, key s
 		return err
 	}
 	w.Header().Set("ETag", `"`+info.ETag+`"`)
+	echoChecksum(w, sum)
 	w.WriteHeader(200)
 	return nil
 }
@@ -381,10 +410,11 @@ func (s *Server) uploadPart(w http.ResponseWriter, r *http.Request, bucket, key 
 		return errResp(400, "InvalidArgument", "partNumber must be 1 to 10000")
 	}
 	var opt store.PutOptions
-	if err := s.bodyChecks(w, r, auth, &opt); err != nil {
+	body, sum, err := s.bodyChecks(w, r, auth, &opt)
+	if err != nil {
 		return err
 	}
-	etag, err := s.Store.PutObjectPart(bucket, key, q.Get("uploadId"), n, r.Body, opt)
+	etag, err := s.Store.PutObjectPart(bucket, key, q.Get("uploadId"), n, body, opt)
 	if errors.Is(err, store.ErrBadDigest) && opt.ContentSHA256 != nil && opt.ContentMD5 == nil {
 		return errResp(400, "XAmzContentSHA256Mismatch", "the body does not match x-amz-content-sha256")
 	}
@@ -392,6 +422,7 @@ func (s *Server) uploadPart(w http.ResponseWriter, r *http.Request, bucket, key 
 		return err
 	}
 	w.Header().Set("ETag", `"`+etag+`"`)
+	echoChecksum(w, sum)
 	w.WriteHeader(200)
 	return nil
 }

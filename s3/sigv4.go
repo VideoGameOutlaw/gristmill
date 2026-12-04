@@ -222,6 +222,9 @@ type Auth struct {
 	// PayloadSHA256 is the hex body hash the client signed, or "" when the
 	// payload is unsigned. The server checks the body against it.
 	PayloadSHA256 string
+	// Stream is set for an aws-chunked body whose chunks are signed: the
+	// key and the seed signature that start the chunk signature chain.
+	Stream *ChunkSigner
 }
 
 func (v *Verifier) now() time.Time {
@@ -290,7 +293,7 @@ func (v *Verifier) verifyHeader(r *http.Request, h string) (Auth, error) {
 	switch {
 	case payload == "" && v.Service != "s3":
 		payload = emptySHA256 // the generic examples sign the (empty) body
-	case payload == unsignedPayload:
+	case payload == unsignedPayload, payload == streamingSigned, payload == streamingSignedTrailer, payload == streamingUnsignedTrailer:
 	case strings.HasPrefix(payload, "STREAMING-"):
 		return Auth{}, ErrUnsupportedPayload
 	default:
@@ -315,7 +318,12 @@ func (v *Verifier) verifyHeader(r *http.Request, h string) (Auth, error) {
 		}
 	}
 	out := Auth{AccessKey: a.AccessKey}
-	if payload != unsignedPayload {
+	switch payload {
+	case unsignedPayload, streamingUnsignedTrailer:
+	case streamingSigned, streamingSignedTrailer:
+		out.Stream = &ChunkSigner{Key: SigningKey(v.Keys[a.AccessKey], a.Date, a.Region, a.Service), AmzDate: amzDate,
+			Scope: a.Date + "/" + a.Region + "/" + a.Service + "/aws4_request", Prev: a.Signature}
+	default:
 		out.PayloadSHA256 = payload
 	}
 	return out, nil

@@ -8,3 +8,4 @@ go test -run XXX -fuzz '^FuzzParseComplete$' -fuzztime "$t" ./s3
 go test -run XXX -fuzz '^FuzzParseAuthorization$' -fuzztime "$t" ./s3
 go test -run XXX -fuzz '^FuzzParseRange$' -fuzztime "$t" ./s3
 go test -run XXX -fuzz '^FuzzReconstruct$' -fuzztime "$t" ./rs
+go test -run XXX -fuzz '^FuzzChunked$' -fuzztime "$t" ./s3

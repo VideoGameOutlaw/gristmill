@@ -20,6 +20,7 @@ It is for study. It runs on one machine, has one key pair and no IAM or bucket p
 - **Healing and scrubbing.** A heal pass rebuilds missing, stale or corrupt shards and metadata; the scrubber runs a deep pass (every block checksum) on a timer.
 - **S3 API subset.** PUT, GET, HEAD, DELETE object; create, delete, head and list buckets; ListObjectsV2 with prefix, delimiter, start-after, continuation tokens and `encoding-type=url`; multipart upload (initiate, upload part, complete, abort) with S3's ETag rule; single range GETs; If-Match, If-None-Match, If-Modified-Since, If-Unmodified-Since, and `If-None-Match: *` on PUT; Content-MD5 checks.
 - **Signature Version 4.** Header and presigned-URL authentication written from the specification and checked against the examples in the AWS documentation. A signed payload hash is verified against the body before the write commits.
+- **Streaming uploads.** `aws-chunked` bodies as current SDKs and the aws CLI send them: signed chunks (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, checked against the AWS documentation's chunked-upload example), signed chunks with a signed trailer, and unsigned chunks with a trailing checksum. `x-amz-checksum-crc32`, `crc32c`, `crc64nvme`, `sha1` and `sha256`, in a header or a trailer, are verified against the body.
 - **Browser page.** The real store compiled to WebAssembly on in-memory drives: choose k and m, store text or a small image, knock drives out, replace them, flip bits, read back and scrub.
 
 ## How it works
@@ -84,7 +85,7 @@ The codec is plain Go table lookups without SIMD, so it is several times slower 
 gofmt -l . && go vet ./...
 go test ./...                     # unit, property, model and HTTP tests
 go test -race -short ./...
-./scripts/fuzz.sh 20s             # xl.meta decoder, S3 XML, Authorization header, Range, codec
+./scripts/fuzz.sh 20s             # xl.meta, S3 XML, Authorization, Range, codec, aws-chunked
 ./scripts/mutants.sh              # planted bugs must make tests fail
 ./scripts/interop.sh              # curl --aws-sigv4 against a real server on 127.0.0.1
 cd e2e && npm install && npx playwright test   # after ./scripts/build-web.sh
@@ -100,9 +101,10 @@ What the tests check:
 - **Hostile input.** Keys such as `../x`, `/abs`, `a\0b`, `..\..\x` and keys differing only in case, stored on real directories: each reads back its own value and nothing is written outside its bucket directory. Bodies without a Content-Length are cut off at the size limit; 1,100-byte keys, bad `max-keys`, deeply nested or entity-laden or 10,001-part CompleteMultipartUpload bodies are refused quickly.
 - **S3 over HTTP.** Go's `net/http` client against the handler on 127.0.0.1: object lifecycle, user metadata, five range forms and an unsatisfiable range, eleven combinations of conditional headers including their precedence, Content-MD5 and signed-hash mismatches (nothing stored), wrong secret, clock skew, presigned URLs, paging ListObjectsV2 with a delimiter, multipart with the `-N` ETag, and degraded reads with drives offline. Listing is also compared with a direct model over 300 random prefix, delimiter and page-size combinations.
 - **SigV4 known answers.** The signing-key example, the `get-vanilla` test-suite case, the four S3 Authorization-header examples and the S3 presigned-URL example from the AWS documentation, typed in by hand.
+- **Streaming uploads.** The chunked-upload example from the AWS documentation (seed signature, the three chunk signatures, the 66,824-byte encoded length) is typed in and checked. Each streaming variant is sent over HTTP as a valid body and as a truncated one, with too small and too large a declared decoded length, with garbage framing, an altered chunk, a wrong trailing checksum and a wrong trailer signature; every bad one is refused and nothing is stored. Also: streaming parts, header checksums, unknown algorithms, the size limit on the decoded stream, chunks under 8 KiB followed by more data, and `If-None-Match: *`. Outside the suite, boto3 (with its TLS check patched out so it sends aws-chunked over plain HTTP) uploaded objects and parts with trailing CRC32, SHA-1 and SHA-256 checksums.
 - **SigV4 edges.** Skew of 14 minutes either way passes and 16 fails; presigned URLs of exactly 7 days pass, longer ones and ones dated in the future fail; header values are trimmed and collapsed only in the canonical form (stored metadata keeps its spaces); the path is encoded once; an `x-amz-*` header added after signing is refused; signed payload hashes are checked on parts and on the completion body; `UNSIGNED-PAYLOAD` is accepted.
-- **Interop.** curl's own SigV4 signer creates a bucket, uploads 300 KB, reads it whole and by range, lists, fetches a presigned URL, and stores a key that needs percent-encoding with an `x-amz-meta-*` header curl signs (the value, with a double space, must come back unchanged). The script also runs the aws CLI and rclone if they are installed; they were not installed here, so that path is untested.
-- **Fuzzing.** The xl.meta decoder (anything accepted re-encodes to the same bytes), the CompleteMultipartUpload XML parser, the Authorization header parser, the Range parser and the codec.
+- **Interop.** curl's own SigV4 signer creates a bucket, uploads 300 KB, reads it whole and by range, lists, fetches a presigned URL, and stores a key that needs percent-encoding with an `x-amz-meta-*` header curl signs (the value, with a double space, must come back unchanged). If the aws CLI is installed (it is on GitHub's Ubuntu runners), the script also runs `aws s3 cp` up and down with a 12 MB file (multipart) and a small one, `aws s3 ls`, and `aws s3api put-object --checksum-algorithm CRC32`; locally it passed with aws CLI v1 (botocore), which over plain HTTP signs the payload hash and sends the checksum as a header rather than streaming. rclone runs if installed; it was not, so that path is untested.
+- **Fuzzing.** The xl.meta decoder (anything accepted re-encodes to the same bytes), the CompleteMultipartUpload XML parser, the Authorization header parser, the Range parser, the codec, and the aws-chunked decoder (anything accepted has the declared length).
 - **Planted bugs.** 7 of 7 caught: GF exponent table off by one, reconstruction using shard positions instead of shard indexes, SigV4 canonical query not sorted, healing skipping bit-rot checks, write quorum k instead of k+1, shard checksums ignored on read, multipart ETag computed as the MD5 of the whole object.
 - **Browser.** Playwright at 375 and 1024 pixels with Verdana forced: no sideways overflow, no clipped controls, both canvases drawn; knocking out m drives still reads, one more fails cleanly, and replacing a drive plus flipping a bit is repaired by the scrubber.
 
@@ -111,7 +113,7 @@ What the tests check:
 - Single node and single process. Locks are in memory; two servers on the same drives would corrupt each other.
 - The drive set is fixed. The ring would place objects differently after adding a drive, and there is no rebalancing, so existing objects would become unreadable.
 - One key pair, no IAM, no bucket policies, no ACLs, no TLS. Bucket creation times are not recorded.
-- Not implemented: object versioning in the API, CopyObject, multi-object delete, ListObjects v1, ListParts and ListMultipartUploads, chunked (streaming) SigV4 payloads, virtual-host-style URLs, multiple ranges, server-side encryption, lifecycle rules.
+- Not implemented: object versioning in the API, CopyObject, multi-object delete, ListObjects v1, ListParts and ListMultipartUploads, streaming SigV4a (ECDSA) payloads, virtual-host-style URLs, multiple ranges, server-side encryption, lifecycle rules.
 - Keys are limited to 255 bytes after escaping (S3 allows 1,024); upper-case letters and bytes outside `[a-z0-9-_.~]` take three bytes each.
 - Listing reads xl.meta for every key it returns and walks every key in the bucket, so it gets slow with many objects. Damaged objects (fewer than k copies left) are left out of listings and only counted in an `X-Gristmill-Unreadable-Keys` header; if drives are silent the listing fails with 503 instead.
 - A damaged object stays damaged: healing does not delete it, and GET answers 503 until a DELETE or PUT of the key replaces it.
@@ -119,6 +121,7 @@ What the tests check:
 - A write that fails part way is rolled back on the drives that committed it; if the rollback fails too, the write may become visible later. The error tells the client only that it was not acknowledged.
 - Reads of objects with more than 32 parts open each part's files as they reach it, so overwriting such an object while it is being read can make that read fail.
 - Crash safety relies on rename and directory sync semantics (POSIX `fsync`; `F_FULLFSYNC` on macOS). The crash-point test stops the process at every step but runs on in-memory drives, which do not lose unsynced data.
+- Checksums (`x-amz-checksum-*`) are verified on upload and echoed in the PUT response, but not stored: GET does not return them, and the per-part checksums in CompleteMultipartUpload are ignored. The signed-trailer string to sign follows the AWS description but has no documented example to check against; only the plain signed-chunk variant is checked against AWS's numbers.
 - The codec has no SIMD. Throughput is measured on one old machine.
 
 ## Licence

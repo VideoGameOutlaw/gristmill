@@ -144,7 +144,7 @@ func TestRejections(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = good()
-	r.Header.Set("X-Amz-Content-Sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD")
+	r.Header.Set("X-Amz-Content-Sha256", "STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD")
 	if _, err := s3Example.Verify(r); !errors.Is(err, ErrUnsupportedPayload) {
 		t.Fatal(err)
 	}

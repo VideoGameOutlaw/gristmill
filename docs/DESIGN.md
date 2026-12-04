@@ -295,10 +295,42 @@ in the signed list, as S3 requires; otherwise anyone on the path could add
 metadata to a signed PUT. When the client signs a hex payload hash, the body
 is hashed while it is stored (PUT and UploadPart) or read (the
 CompleteMultipartUpload XML) and the request is refused on mismatch;
-`UNSIGNED-PAYLOAD` skips that. Streaming (chunked) payload signatures are not
-supported. PUT and UploadPart bodies are limited to 5 GiB even without a
+`UNSIGNED-PAYLOAD` skips that. Streaming payloads are described below; those
+signed with SigV4a (ECDSA) are not supported. PUT and UploadPart bodies are limited to 5 GiB even without a
 Content-Length, and the CompleteMultipartUpload body to 1 MiB and 10,000
 parts; Go's XML decoder expands no custom entities and limits nesting. The tests check the AWS documentation examples: the signing-key
 derivation example, the `get-vanilla` test-suite case, the four S3
 Authorization-header examples (GET object with a range, PUT object, GET
 ?lifecycle, GET bucket list) and the S3 presigned-URL example.
+
+## Streaming (aws-chunked) uploads
+
+With `x-amz-content-sha256` set to one of the streaming values the body is
+`aws-chunked`: `<hex size>[;chunk-signature=<sig>]\r\n<data>\r\n` repeated,
+a final chunk of size 0, then (trailer variants) trailing headers and an
+empty line. `x-amz-decoded-content-length` gives the object size; it must be
+present and is what the size limit applies to.
+
+- `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`: every chunk, including the final
+  empty one, carries a signature; chunk i's string to sign is
+  `AWS4-HMAC-SHA256-PAYLOAD`, the date, the scope, the previous signature
+  (the Authorization header's for the first chunk), the SHA-256 of the empty
+  string and the SHA-256 of the chunk.
+- `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER`: the same, followed by the
+  checksum named in `x-amz-trailer` and `x-amz-trailer-signature`, signed over
+  `AWS4-HMAC-SHA256-TRAILER`, date, scope, the last chunk signature and the
+  SHA-256 of the trailing headers as `name:value\n` lines.
+- `STREAMING-UNSIGNED-PAYLOAD-TRAILER`: unsigned chunks and an unsigned
+  trailing checksum.
+
+The decoder is a reader between the request and the store. It hashes each
+chunk as it passes and checks the signature at the chunk's end, so data
+reaches the staging files before its chunk is verified; any failure (bad
+signature, bad framing, truncation, more or fewer bytes than declared, wrong
+checksum) is a read error, which abandons the write before anything is
+committed. Chunks other than the last data chunk must be at least 8 KiB, as
+in S3, which bounds the framing overhead; no chunk may declare more than
+64 MiB, and header and trailer lines are limited to 4 KiB. A checksum in an
+`x-amz-checksum-*` header on a plain body is checked the same way.
+Content-MD5, `If-None-Match: *` and the 5 GiB limit work on the decoded
+bytes.
